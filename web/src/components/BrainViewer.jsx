@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -458,12 +458,12 @@ function BrainMesh({
   );
 }
 
-export default function BrainViewer({
+function BrainViewer({
   brain,
   activation,
   progressRef,
+  durationRef,
   videoId,
-  timeSec = 0,
   onNetworkChange,
   compact = false,
   masterCamera = null,
@@ -595,7 +595,22 @@ export default function BrainViewer({
     handleClear();
   }
 
-  const currentTime = Math.max(0, Number(timeSec) || 0);
+  const currentTimeLabel = useRef(null);
+
+  useEffect(() => {
+    let raf = 0;
+    const paint = () => {
+      const el = currentTimeLabel.current;
+      if (el) {
+        const dur = Number(durationRef?.current) || 0;
+        const p = Number(progressRef?.current) || 0;
+        el.textContent = `t≈${Math.max(0, p * dur).toFixed(1)}s`;
+      }
+      raf = requestAnimationFrame(paint);
+    };
+    paint();
+    return () => cancelAnimationFrame(raf);
+  }, [brain, durationRef, progressRef]);
 
   const handleIsolate = (pick) => {
     suppressClearUntil.current = performance.now() + PIN_SUPPRESS_MS;
@@ -665,7 +680,7 @@ export default function BrainViewer({
       >
         spin
       </button>
-      <span className="brain-viewer-time">t≈{currentTime.toFixed(1)}s</span>
+      <span ref={currentTimeLabel} className="brain-viewer-time">t≈0.0s</span>
     </>
   );
 
@@ -849,3 +864,5 @@ export default function BrainViewer({
     </div>
   );
 }
+
+export default memo(BrainViewer);

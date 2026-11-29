@@ -94,6 +94,7 @@ export default function App() {
   const [compareCapMsg, setCompareCapMsg] = useState(false);
   const [syncPlayback, setSyncPlayback] = useState(false);
   const [syncedPlaying, setSyncedPlaying] = useState(false);
+  const [heardId, setHeardId] = useState(null);
   const [compareCamera, setCompareCamera] = useState(null);
   const [focusIdx, setFocusIdx] = useState(0);
   const listRef = useRef(null);
@@ -120,11 +121,29 @@ export default function App() {
   const railInputRef = useRef(null);
   const drawerInputRef = useRef(null);
   const pageInputRef = useRef(null);
-  const sharedClockRef = useRef({ timeSec: 0, playing: false, seekSeq: 0, duration: 0 });
+  const sharedClockRef = useRef({
+    timeSec: 0,
+    playing: false,
+    seekSeq: 0,
+    duration: 0,
+    leaderId: '',
+    leaderTime: 0,
+  });
   const durationById = useRef({});
+  const activeReelRef = useRef('');
+  const modeRef = useRef(mode);
+  const compareIdsRef = useRef(compareIds);
+  modeRef.current = mode;
+  compareIdsRef.current = compareIds;
+
+  const takeReel = useCallback((id) => {
+    activeReelRef.current = id;
+  }, []);
 
   const onViewMoment = useCallback((moment) => {
     if (!moment?.videoId) return;
+    const comparing = modeRef.current === 'compare' && compareIdsRef.current.length > 1;
+    if (comparing && activeReelRef.current && moment.videoId !== activeReelRef.current) return;
     if (viewMomentTimer.current) clearTimeout(viewMomentTimer.current);
     viewMomentTimer.current = setTimeout(() => {
       setViewMoment({
@@ -517,20 +536,37 @@ export default function App() {
     const clock = sharedClockRef.current;
     const cap = clock.duration;
     clock.timeSec = cap > 0 ? Math.max(0, Math.min(sec, cap)) : Math.max(0, sec);
+    clock.leaderTime = clock.timeSec;
     clock.seekSeq += 1;
   }, []);
 
   const onSharedPlay = useCallback((next) => {
-    sharedClockRef.current.playing = next;
+    const clock = sharedClockRef.current;
+    clock.playing = next;
     setSyncedPlaying(next);
+  }, []);
+
+  const hearReel = useCallback((id) => {
+    setHeardId((cur) => (cur === id ? null : id));
   }, []);
 
   const onSharedDuration = useCallback((id, dur) => {
     if (!Number.isFinite(dur) || dur <= 0) return;
     durationById.current[id] = dur;
-    const values = compareIds.map((item) => durationById.current[item]).filter((n) => n > 0);
-    sharedClockRef.current.duration = values.length ? Math.max(...values) : dur;
-  }, [compareIds]);
+    const ids = compareIdsRef.current.length ? compareIdsRef.current : [id];
+    let leader = id;
+    let best = 0;
+    for (const item of ids) {
+      const value = durationById.current[item] || 0;
+      if (value >= best) {
+        best = value;
+        leader = item;
+      }
+    }
+    const clock = sharedClockRef.current;
+    clock.duration = best || dur;
+    clock.leaderId = leader;
+  }, []);
 
   useEffect(() => {
     function onKey(e) {
@@ -575,10 +611,6 @@ export default function App() {
         e.preventDefault();
         const v = videos[focusIdx];
         if (v) onVideoActivate(v.id);
-      } else if (e.key === 'Escape' && mode === 'compare') {
-        e.preventDefault();
-        setCompareIds([]);
-        setCompareCapMsg(false);
       }
     }
     window.addEventListener('keydown', onKey);
@@ -590,25 +622,14 @@ export default function App() {
   }, [syncPlayback]);
 
   useEffect(() => {
-    if (mode !== 'compare' || compareIds.length < 2 || !syncPlayback) {
-      sharedClockRef.current.playing = false;
-      return undefined;
-    }
-    let raf;
-    let prev = performance.now();
-    const tick = (now) => {
-      const dt = Math.min(0.1, (now - prev) / 1000);
-      prev = now;
-      const clock = sharedClockRef.current;
-      if (clock.playing && clock.duration > 0) {
-        clock.timeSec += dt;
-        if (clock.timeSec >= clock.duration) clock.timeSec = 0;
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    if (mode === 'compare' && compareIds.length >= 2 && syncPlayback) return;
+    sharedClockRef.current.playing = false;
+    sharedClockRef.current.leaderStamp = 0;
   }, [mode, compareIds.length, syncPlayback]);
+
+  useEffect(() => {
+    if (heardId && !compareIds.includes(heardId)) setHeardId(null);
+  }, [compareIds, heardId]);
 
   useEffect(() => {
     if (compareIds.length < 2) {
@@ -618,12 +639,11 @@ export default function App() {
       setCompareCamera(null);
       return;
     }
-    setSyncPlayback(true);
-    setCompareCamera((prev) => ({
-      preset: prev?.preset || 'front',
+    setCompareCamera((prev) => prev || {
+      preset: 'front',
       spin: false,
-      seq: (prev?.seq ?? 0) + 1,
-    }));
+      seq: 1,
+    });
   }, [compareIds.length]);
 
   function setCompareAngle(name) {
@@ -724,7 +744,6 @@ export default function App() {
           spin
         </button>
       </div>
-      {isMobile && <span className="compare-controls-hint">swipe for next video</span>}
     </div>
   );
 
@@ -761,6 +780,9 @@ export default function App() {
             syncedPlaying={syncedPlaying}
             onSyncPlayChange={onSharedPlay}
             onViewMoment={onViewMoment}
+            onTakeControl={takeReel}
+            heardId={heardId}
+            onHear={hearReel}
             masterCamera={compareCamera}
             sharedClock={syncPlayback && compareIds.length >= 2 ? sharedClockRef : null}
             onSharedSeek={onSharedSeek}

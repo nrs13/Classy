@@ -131,6 +131,9 @@ export default function VideoStage({
   syncedPlaying = false,
   onSyncPlayChange,
   onViewMoment,
+  onTakeControl,
+  heardId = null,
+  onHear,
   masterCamera = null,
   record = null,
   seekRequest = null,
@@ -171,7 +174,10 @@ export default function VideoStage({
   const [secondsError, setSecondsError] = useState(false);
   const [secondsTry, setSecondsTry] = useState(0);
   const [mediaSrc, setMediaSrc] = useState('');
+  const shareMute = typeof onHear === 'function';
+  const effectiveMuted = shareMute ? heardId !== video.id : muted;
   const controlled = Boolean(sharedClock);
+  const playAsked = useRef(false);
   const handleNetworkChange = useCallback((next) => {
     if (next == null || typeof next === 'string') {
       setHoverNetwork(typeof next === 'string' ? next : null);
@@ -251,9 +257,11 @@ export default function VideoStage({
   }, [video.id, mediaTry, stallNonce]);
 
   function beginStall() {
-    setBuffering(true);
     if (stallTimer.current) return;
-    stallTimer.current = setTimeout(() => setSlowVideo(true), 10_000);
+    stallTimer.current = setTimeout(() => {
+      setBuffering(true);
+      stallTimer.current = setTimeout(() => setSlowVideo(true), 9_400);
+    }, 600);
   }
 
   function endStall() {
@@ -286,7 +294,7 @@ export default function VideoStage({
       lastFloor.current = floor;
       forceState = true;
     }
-    if (forceState || Math.abs(clamped - lastStateProgress.current) > 0.012) {
+    if (forceState) {
       lastStateProgress.current = clamped;
       setProgress(clamped);
     }
@@ -298,7 +306,12 @@ export default function VideoStage({
     onViewMoment({ videoId: video.id, timeSec: progressRef.current * total });
   }
 
+  function takeControl() {
+    onTakeControl?.(video.id);
+  }
+
   useEffect(() => {
+    if (onTakeControl) return;
     reportViewMoment();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [video.id]);
@@ -314,24 +327,51 @@ export default function VideoStage({
       const clock = sharedClock?.current;
       if (clock) {
         const total = durationRef.current || video.duration || 0;
-        const shown = total > 0 ? Math.min(clock.timeSec, Math.max(0, total - 0.05)) : clock.timeSec;
         if (hasVideoRef.current && vid && isFinite(vid.duration) && vid.duration > 0) {
-          const jumped = clock.seekSeq !== appliedSeek.current;
-          const drift = Math.abs(vid.currentTime - shown);
-          if (jumped || drift > (clock.playing ? 0.28 : 0.05)) {
-            appliedSeek.current = clock.seekSeq;
+          const leader = clock.leaderId === video.id;
+          const leaderT = Number(clock.leaderTime);
+          const pastEnd = !leader && Number.isFinite(leaderT) && leaderT >= vid.duration - 0.12;
+          const atEnd = vid.currentTime >= vid.duration - 0.12;
+          if (clock.seekSeq !== appliedSeek.current && vid.readyState >= 1 && !vid.seeking) {
+            const target = Math.min(Math.max(0, clock.timeSec), vid.duration);
             try {
-              vid.currentTime = Math.min(shown, vid.duration);
+              vid.currentTime = target;
             } catch {
-              /* ignore seek before data */
+              /* wait until the element can seek */
+            }
+            appliedSeek.current = clock.seekSeq;
+          } else if (!leader && clock.leaderStamp && clock.playing && !vid.seeking && vid.readyState >= 3 && !pastEnd && !atEnd && Number.isFinite(leaderT) && Math.abs(vid.currentTime - leaderT) > 0.75) {
+            try {
+              vid.currentTime = Math.min(leaderT, vid.duration);
+            } catch {
+              /* leave a buffering clip where it is */
             }
           }
-          if (clock.playing && vid.paused) vid.play().catch(() => {});
-          if (!clock.playing && !vid.paused) vid.pause();
+          if (leader) {
+            clock.leaderTime = vid.currentTime;
+            clock.leaderStamp = 1;
+          }
+          const finished = !leader && (pastEnd || atEnd);
+          if (finished) {
+            if (!vid.paused) vid.pause();
+          } else if (clock.playing && vid.paused) {
+            if (!playAsked.current && vid.readyState >= 2) {
+              playAsked.current = true;
+              vid.play().catch(() => {
+                playAsked.current = false;
+              }).then(() => {
+                playAsked.current = false;
+              });
+            }
+          } else if (!clock.playing && !vid.paused) {
+            vid.pause();
+            playAsked.current = false;
+          }
           if (vid.duration !== durationRef.current) setDuration(vid.duration);
         }
         if (clock.playing !== playingRef.current) setPlaying(clock.playing);
-        p = total > 0 ? shown / total : 0;
+        const shown = vid && isFinite(vid.currentTime) ? vid.currentTime : clock.leaderTime;
+        p = total > 0 ? Math.min(1, shown / total) : 0;
       } else if (hasVideoRef.current && vid && isFinite(vid.duration) && vid.duration > 0) {
         p = vid.currentTime / vid.duration;
         if (!applyingSync.current) {
@@ -353,8 +393,8 @@ export default function VideoStage({
 
   useEffect(() => {
     const vid = videoRef.current;
-    if (vid) vid.muted = muted;
-  }, [muted]);
+    if (vid) vid.muted = effectiveMuted;
+  }, [effectiveMuted]);
 
   useEffect(() => {
     if (!syncPlayback || controlled) return;
@@ -386,19 +426,23 @@ export default function VideoStage({
   }
 
   function togglePlay() {
+    takeControl();
     const next = !playing;
     if (controlled && onSharedPlay) {
       onSharedPlay(next);
+      reportViewMoment();
       return;
     }
     if (syncPlayback && onSyncPlayChange) {
       onSyncPlayChange(next);
+      reportViewMoment();
     } else {
       setLocalPlaying(next);
     }
   }
 
   function seek(frac) {
+    takeControl();
     const f = Math.max(0, Math.min(1, frac));
     const total = durationRef.current || video.duration || 0;
     if (controlled && onSharedSeek) {
@@ -494,13 +538,29 @@ export default function VideoStage({
         src={mediaSrc || undefined}
         className={`w-full h-full object-contain stage-video-el${hasVideo ? ' is-ready' : ''}`}
         playsInline
-        muted={muted}
+        muted={effectiveMuted}
         loop={!controlled}
         preload="metadata"
         onWaiting={beginStall}
         onStalled={beginStall}
         onPlaying={endStall}
         onCanPlay={endStall}
+        onEnded={(event) => {
+          const clock = sharedClock?.current;
+          const vid = event.currentTarget;
+          const now = performance.now();
+          if (!clock || clock.leaderId !== video.id || !clock.playing) return;
+          if (clock.restartedAt && now - clock.restartedAt < 800) return;
+          clock.restartedAt = now;
+          clock.timeSec = 0;
+          clock.leaderTime = 0;
+          clock.seekSeq += 1;
+          try {
+            vid.currentTime = 0;
+          } catch {
+            /* the next frame applies the shared seek */
+          }
+        }}
         onLoadedData={(e) => {
           setHasVideo(true);
           setVideoFailed(false);
@@ -514,12 +574,6 @@ export default function VideoStage({
             vid.currentTime = Math.min(pending.tSec, vid.duration);
             vid.pause();
             setPlaying(false);
-          } else if (vid.currentTime < 0.05 && vid.duration > 0.25) {
-            try {
-              vid.currentTime = 0.08;
-            } catch {
-              /* ignore seek failures before enough data */
-            }
           }
         }}
         onError={() => {
@@ -575,13 +629,17 @@ export default function VideoStage({
 
       <button
         type="button"
-        onClick={() => setMuted((v) => !v)}
+        onClick={() => {
+          takeControl();
+          if (shareMute) onHear(video.id);
+          else setMuted((value) => !value);
+        }}
         className={`btn-media btn-media-mute${showOverlay ? ' is-visible' : ''}`}
-        aria-label={muted ? 'Unmute' : 'Mute'}
-        aria-pressed={muted}
-        title={muted ? 'Unmute' : 'Mute'}
+        aria-label={effectiveMuted ? 'Unmute' : 'Mute'}
+        aria-pressed={effectiveMuted}
+        title={effectiveMuted ? 'Unmute' : 'Mute'}
       >
-        <MuteGlyph muted={muted} />
+        <MuteGlyph muted={effectiveMuted} />
       </button>
       </div>
     </div>
@@ -615,12 +673,12 @@ export default function VideoStage({
               brain={brain}
               activation={activation}
               progressRef={progressRef}
+              durationRef={durationRef}
               videoId={video.id}
-              timeSec={progress * (duration || video.duration || 0)}
               onNetworkChange={handleNetworkChange}
               compact={stack}
-            masterCamera={masterCamera}
-          />
+              masterCamera={masterCamera}
+            />
           </Suspense>
         </ErrorBoundary>
       )}
