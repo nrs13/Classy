@@ -10,21 +10,24 @@ const slopeCache = new Map();
 const directoryCache = new Map();
 const secondsCache = new Map();
 
+export function wantsPack(message) {
+  const text = String(message || '');
+  if (asksToFind(text)) return true;
+  if (/\b(suggest|inspo|learn from|other (?:reels?|clips?|videos?)|which (?:reels?|clips?|videos?)|pack)\b/i.test(text)) return true;
+  return /\bhook\b/i.test(text) && /\b(compare|rank|across|pack)\b/i.test(text);
+}
+
 export function wantsDirectory(message, view) {
   if (view === 'compare') return false;
-  const text = String(message || '');
-  if (asksToFind(text)) return false;
-  return /\b(library|other (reels?|clips?|videos?)|which (reels?|clips?|videos?)|suggest|inspo|pack|website|help me|learn from)\b/i.test(text);
+  return wantsPack(message);
 }
 
 export function wantsFullTimeline(message) {
   const text = String(message || '');
   if (asksToFind(text)) return false;
-  if (/\bhow many\b/i.test(text) && !/\b(why|explain|opening|happen|brain)\b/i.test(text)) return false;
   if (/\b(why|explain|opening|happen|brain|cut|second|hook|sustain|earn|walk|peak)\b/i.test(text)) return true;
-  if (/\bhow\b/i.test(text)) return true;
-  if (/\b(plays?|amplification|followers?|like rate|website|help me|what is a |what is this)\b/i.test(text)) return false;
-  return true;
+  if (/\bhow\b/i.test(text) && !/\bhow many\b/i.test(text)) return true;
+  return false;
 }
 
 export function clearKnowledgeCache() {
@@ -209,9 +212,10 @@ export async function openKnowledge(focus, message = '') {
   const compared = focus.view === 'compare';
   const needDirectory = wantsDirectory(message, focus.view);
   const needSeconds = wantsFullTimeline(message);
+  const needPack = wantsPack(message);
   const [clips, pack, marks, peers, secondLists, extra, extraRows, catalog] = await Promise.all([
     clipsForChat(snapshot.id, ids),
-    slopesOnce(snapshot.id),
+    needPack ? slopesOnce(snapshot.id) : Promise.resolve(null),
     needSeconds ? agreedAppMarks(snapshot.id, ids).catch(() => []) : Promise.resolve([]),
     compared ? peerClips(snapshot.id, ids, 5).catch(() => []) : Promise.resolve([]),
     needSeconds

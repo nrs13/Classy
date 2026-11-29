@@ -137,7 +137,7 @@ export async function* streamChatReply({ priorMessages = [], message, focus = nu
       return { done, value: done ? '' : decoder.decode(value, { stream: true }) };
     })) {
       if (signal?.aborted) throw aborted();
-      if (event.type === 'meta' || event.type === 'text') yield event;
+      if (event.type === 'meta' || event.type === 'text' || event.type === 'replace') yield event;
       else if (event.type === 'error') {
         if (event.code === 'refusal') throw new Error(event.message || 'The model declined to answer that.');
         if (event.scope) {

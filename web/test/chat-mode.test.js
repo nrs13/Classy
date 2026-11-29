@@ -294,8 +294,9 @@ test('a stored suggested question is checked by the model and falls back when a 
       },
     }, res);
     assert.equal(mockChat.mockStarts, 1);
+    assert.match(res.raw || '', /This is a mock answer/);
+    assert.match(res.raw || '', /"type":"replace"/);
     assert.match(res.raw || '', /The pack is 97 videos/);
-    assert.equal((res.raw || '').includes('This is a mock answer'), false);
   } finally {
     if (prev.mode === undefined) delete process.env.CHAT_MODE;
     else process.env.CHAT_MODE = prev.mode;

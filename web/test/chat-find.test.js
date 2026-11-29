@@ -9,11 +9,13 @@ test('the 97-reel directory and full seconds load only when the question needs t
   assert.equal(wantsFullTimeline('how many plays does this have?'), false);
   assert.equal(wantsDirectory('what is amplification?', 'explore'), false);
   assert.equal(wantsFullTimeline('what is amplification?'), false);
-  assert.equal(wantsDirectory('find reels about cooking', 'explore'), false);
+  assert.equal(wantsDirectory('find reels about cooking', 'explore'), true);
   assert.equal(wantsFullTimeline('find reels about cooking'), false);
   assert.equal(wantsDirectory('why did this work?', 'explore'), false);
   assert.equal(wantsFullTimeline('why did this work?'), true);
   assert.equal(wantsFullTimeline('How does the opening earn the attention?'), true);
+  assert.equal(wantsFullTimeline('huh?'), false);
+  assert.equal(wantsFullTimeline('what is this website?'), false);
   assert.equal(wantsDirectory('can you suggest videos to take inspo from', 'explore'), true);
   assert.equal(wantsDirectory('how do these two differ?', 'compare'), false);
 });

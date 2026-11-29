@@ -347,13 +347,11 @@ export default async function handler(req, res) {
       if (event.type === 'text') {
         acc += event.text || '';
         if (event.text && firstTokenMs == null) firstTokenMs = Date.now() - started;
-        if (!checkNumbers) {
-          if (!announced) {
-            announced = true;
-            send(res, { type: 'meta', model: event.model });
-          }
-          send(res, { type: 'text', text: event.text });
+        if (!announced) {
+          announced = true;
+          send(res, { type: 'meta', model: event.model });
         }
+        send(res, { type: 'text', text: event.text });
       } else if (event.type === 'cut') {
         res.end();
         finish({ kind: 'sse', text: acc });
@@ -371,13 +369,7 @@ export default async function handler(req, res) {
       }
     }
     const reply = checkNumbers && !numbersKept(storedFact, acc) ? storedFact : acc;
-    if (checkNumbers) {
-      if (!announced) {
-        announced = true;
-        send(res, { type: 'meta', model: modelName });
-      }
-      if (reply) send(res, { type: 'text', text: reply });
-    }
+    if (checkNumbers && reply !== acc) send(res, { type: 'replace', text: reply });
     if (!threaded && reply.trim()) writeChatCache(chatCacheKey(message, focusNorm), reply);
     send(res, { type: 'done' });
     res.end();

@@ -259,38 +259,11 @@ export default function ChatPanel({
     });
   }
 
-  function pump(gen) {
-    if (paceRaf.current) return;
-    const tick = () => {
-      paceRaf.current = 0;
-      if (gen !== sendGen.current) return;
-      const target = targetRef.current;
-      const painted = paintedRef.current;
-      if (target.startsWith(painted) && target.length > painted.length) {
-        paintedRef.current = painted + target[painted.length];
-        paintTail(gen, paintedRef.current);
-        paceRaf.current = requestAnimationFrame(tick);
-        return;
-      }
-      if (!target.startsWith(painted)) {
-        paintedRef.current = target;
-        paintTail(gen, target);
-      }
-    };
-    paceRaf.current = requestAnimationFrame(tick);
-  }
-
-  function drainPaint(gen) {
-    return new Promise((resolve) => {
-      const watch = () => {
-        if (gen !== sendGen.current || paintedRef.current === targetRef.current) {
-          resolve();
-          return;
-        }
-        requestAnimationFrame(watch);
-      };
-      watch();
-    });
+  function showReply(gen, text) {
+    if (gen !== sendGen.current) return;
+    paintedRef.current = text;
+    targetRef.current = text;
+    paintTail(gen, text);
   }
 
   function clearChat() {
@@ -405,17 +378,15 @@ export default function ChatPanel({
         if (gen !== sendGen.current) return;
         if (event.type === 'meta') {
           modelRef.current = event.model || '';
-          if (paintedRef.current) paintTail(gen, paintedRef.current);
+          if (paintedRef.current) showReply(gen, paintedRef.current);
           continue;
         }
-        acc += event.text || '';
-        targetRef.current = sanitizeAssistantText(acc);
-        pump(gen);
+        if (event.type === 'replace') acc = event.text || '';
+        else acc += event.text || '';
+        showReply(gen, sanitizeAssistantText(acc));
       }
       if (gen !== sendGen.current) return;
-      targetRef.current = sanitizeAssistantText(acc);
-      pump(gen);
-      await drainPaint(gen);
+      showReply(gen, sanitizeAssistantText(acc));
     } catch (err) {
       if (gen !== sendGen.current) return;
       if (err?.name === 'AbortError' || err?.code === 'ABORTED') {
